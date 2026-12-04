@@ -1,74 +1,82 @@
-# Playora: a voice-first game library
+<div align="center">
 
-Playora is a browser-based gaming companion designed around blind and low-vision play. The player can open a game without an account, hear the state that a visual interface would normally convey, issue spoken or typed commands, and ask for context when they need it. The current library contains **Chess, Loups-Garous, Ludo, The Intercept, and Tic-Tac-Toe**. Each game also has a visual interface, so collaborators can follow and test the same state.
+# Playora
+### A voice-first game library for blind and low-vision players
 
-This repository preserves two stages of the work:
+[Game library](#five-games-one-library) · [How it works](#how-a-command-becomes-a-move) · [Validation](#what-we-verified) · [Run locally](#run-locally)
 
-| Directory | Purpose |
-| --- | --- |
-| [`GAME/`](GAME/) | The integrated five-game application. Run and deploy this directory. |
-| [`prototype/`](prototype/) | The earlier chess-led prototype and implementation history. It is retained for comparison, not used by the integrated build. |
+<img src="GAME/dashboard-fixed.png" width="920" alt="Playora game picker with a carousel of game cards, Audio Settings, Help, and voice and typed command controls.">
 
-## The engineering idea
+</div>
 
-Accessibility is treated as a game-state problem, not as a screen-reading layer. A useful companion needs to know whose turn it is, which actions are legal, what just changed, and which information a player is allowed to know. The game rules therefore remain authoritative; narration and model output describe or request actions through validated interfaces. In Chess, for example, a spoken move reaches the same `chess.js` rules as a board interaction. In Loups-Garous, the guide receives a player-scoped view and cannot mutate the game by itself.
+> **Problem.** A visual game board shows whose turn it is, what just changed, and which actions are available. How can a player get that same information and make a move by listening or typing?
+>
+> **Answer.** Playora reads game state aloud, accepts commands through the companion, and sends actions to each game's own rules. A player can type `e2 to e4` or speak it with live voice enabled. In either case, Chess checks the move against the same board state and announces the result.
 
-The five games also test different interaction shapes:
+## Five games, one library
 
-| Game | Authoritative logic | Player interaction |
+| Game | What you can do | What drives it |
 | --- | --- | --- |
-| Chess | `chess.js` in the browser; Stockfish worker with a local search fallback for computer moves | Move by square or speech; ask about pieces, legal moves, threats, history, and position |
-| Loups-Garous | Server-side phase engine and NPC controllers | Investigate, discuss, vote, or request a private explanation without exposing hidden roles |
-| Ludo | Browser-side two-player rules and computer policy | Roll, hear the die and legal tokens, choose a numbered token, and correct a move within its window |
-| The Intercept | Pinned Ink story and InkJS runtime | Hear authored passages and choose numbered story options; resume a saved branch |
-| Tic-Tac-Toe | Browser-side rules and difficulty-based computer play | Name a square, review the board, and play repeated rounds |
+| **Chess** | Play either color against the computer, name a move, or ask what is on a square. | `chess.js` validates moves. A Stockfish Web Worker supplies computer moves with a local search fallback. |
+| **Loups-Garous** | Investigate, join the village discussion, vote, or ask the private guide about the current phase. | A server-side phase engine supplies player-scoped views and runs NPCs. |
+| **Ludo** | Roll, hear which numbered tokens are legal, and race the computer home. | Local two-player rules and a computer policy. |
+| **The Intercept** | Listen to an authored mystery, choose a numbered option, and resume a saved branch. | The pinned Ink story and InkJS runtime. |
+| **Tic-Tac-Toe** | Name a square, review the board, and play repeated rounds. | Local rules and difficulty-based computer play. |
 
-## Architecture
+The browser library is available without an account. Live provider voice requires a configured server and microphone permission. Typed controls remain available for the browser games, and Loups-Garous can use browser speech services where supported. [Game catalog](GAME/src/components/PlayByVoice/gameCatalog.ts) · [Player and voice guide](GAME/README.md)
+
+## How a command becomes a move
 
 ```mermaid
 flowchart LR
-    Player[Player: speech, keyboard, pointer] --> Shell[React game library and accessibility controls]
-    Shell --> Browser[Browser games: Chess, Ludo, Intercept, Tic-Tac-Toe]
-    Shell --> Village[Loups-Garous client]
-    Browser --> Voice[Shared voice command and narration layer]
-    Village --> Voice
-    Village --> API[Nitro game API]
-    Voice --> API
-    API --> Rules[Validated server game module and player-scoped views]
-    API --> Provider[Server-only model and voice credentials]
-    Browser --> Saves[Versioned browser saves]
-    Rules --> Memory[In-memory sessions and game state]
+    Player["Typed command or board input"] --> Shell["React game library"]
+    Mic["Microphone with permission"] --> Voice["WebRTC or browser transcription"]
+    Voice --> Shell
+    Voice -.->|Session setup| Broker["Nitro voice endpoint"]
+    Shell --> Browser["Browser rules · Chess, Ludo, Intercept, Tic-Tac-Toe"]
+    Shell --> Server["Nitro game API · Loups-Garous"]
+    Browser --> Save["Versioned local saves"]
+    Server --> State["Player-scoped view · in-memory sessions"]
+    Browser --> Feedback["Board, captions, and ordered narration"]
+    State --> Feedback
+
+    classDef input fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef engine fill:#ecfccb,stroke:#65a30d,color:#1a2e05
+    classDef output fill:#ffedd5,stroke:#c2410c,color:#431407
+    class Player,Mic,Voice,Shell input
+    class Broker,Browser,Server engine
+    class Save,State,Feedback output
 ```
 
-The UI is a React application built with Vite+; Nitro serves the API. `src/shell/AppShell.tsx` mounts one experience at a time and carries shared settings and game navigation. The browser games keep their own rules and local saves under `src/chess/` and `src/games/`. `src/voice/` routes library commands, owns the live connection, and keeps narration ordered. Server voice endpoints live under `server/voice/` and `server/api/`.
+The server brokers live voice with its own provider key. Voice tools request actions through the game controllers. Loups-Garous runs actions through a session-protected route, checks a request ID for safe retries, and commits a valid transition. Its guide receives the player's visible state and has no action interface. [Shared shell](GAME/src/shell/AppShell.tsx) · [Voice endpoint](GAME/server/api/voice/session.post.ts) · [Server module registry](GAME/server/game/registry.ts)
 
-Loups-Garous has a separate server authority boundary. `server/game/module.ts` defines a typed module contract; `server/game/registry.ts` registers the current module. The action endpoint checks the session token and request ID, copies state before applying a command, validates the resulting action, and commits only a successful transition. Request receipts make retries idempotent within the current server process. This module API is **not yet** the runtime for all five games; the other four deliberately remain browser-side implementations.
+## What we verified
 
-### Voice and trust boundaries
+| Check | Evidence |
+| --- | --- |
+| **Game picker** | The five launch cards match the supported navigation destinations in the reviewed revision. |
+| **Seeded Ludo playthroughs** | 100 runs completed with all four winning tokens at the finish. |
+| **Hard Tic-Tac-Toe** | The computer avoided a loss across 569 terminal paths obtained by enumerating legal human continuations against its policy. |
+| **The Intercept** | 20 seeded choice paths reached an authored ending and produced a transcript. |
+| **Browser and voice** | The historical validation records 22 browser scenarios and simulated voice transport. Its broader local suite used four updated assertions, so its counts should be read as a record of that local run. |
 
-Live voice uses a browser microphone and a WebRTC connection established through the server. The server reads `OPENAI_API_KEY` and brokers the voice session; the key is not shipped to the browser. Transcribed intent is interpreted as an action request, then passed to the relevant game controller. The app maintains one narration path so provider audio does not overlap the ordered game narration. Loups-Garous can also use browser speech recognition and speech synthesis where supported.
-
-Model assistance is optional for the rules. Chess and the other browser games retain typed and visual controls when voice is unavailable. Loups-Garous uses local guide/NPC fallbacks when credentials or provider responses are unavailable. A successful browser test therefore does not by itself prove that a particular microphone, browser speech service, network, or model account can establish live voice.
+The catalog and three rule checks above were rerun with the source files matched to revision `dd75d64`. The current review covers game behavior and the documented test history. Real microphone recognition, provider audio, and usability with blind and low-vision players need hands-on validation. [Playthrough checks](GAME/qa/playthroughs.test.ts) · [Historical validation](GAME/FINAL-VALIDATION.md) · [Chess desktop screenshot](GAME/qa/final-chess-production.png)
 
 ## Run locally
 
-From PowerShell, with a Node version accepted by [`GAME/package.json`](GAME/package.json) and Bun 1.4.4 installed:
+Install Node.js `^22.18.0`, `^24.11.0`, or `>=26.0.0`, plus Bun `1.4.4`.
 
-```powershell
+```sh
 cd GAME
 bun install --frozen-lockfile
 bun run dev
 ```
 
-Open the URL printed by Vite+ (normally `http://localhost:3000/`). The game library is at `http://localhost:3000/dashboard/`. The app opens without a login. To enable live provider voice, create `GAME/.env` locally with `OPENAI_API_KEY=your_key_here`, then restart the server. Keep the file out of Git; the root [`.gitignore`](.gitignore) excludes environment files. The default voice model is `gpt-live-1`; optional model and voice settings are documented in [`GAME/README.md`](GAME/README.md).
+Use the URL printed by Vite+. The landing page is at `/` and the picker is at `/dashboard/`. You can start with typed commands and visual controls. To enable provider voice, set `OPENAI_API_KEY` in a local `GAME/.env` file and restart the server. Keep that key server-side. Live voice also needs model access, network connectivity, a compatible browser, and microphone permission. [Runtime settings](GAME/package.json) · [Voice configuration](GAME/README.md)
 
-The voice path additionally needs a supported browser, microphone permission, model access, and network access. If the provider cannot connect, use typed commands or the visible controls to exercise the games. Do not place a key in client code or in a Vite public environment variable.
+Run these from `GAME/` to check and build the application.
 
-## Validate and build
-
-Run these from `GAME/`:
-
-```powershell
+```sh
 bun run check
 bun run typecheck
 bun run lint
@@ -77,19 +85,13 @@ bun run build
 bun run start
 ```
 
-`bun run smoke http://127.0.0.1:3000` checks the landing and dashboard routes, health endpoint, Stockfish assets, and voice endpoint responses after a server starts. Unit and integration coverage lives beside the rule, voice, and server modules. The repository also includes [`GAME/FINAL-VALIDATION.md`](GAME/FINAL-VALIDATION.md), a record of the five-game validation and its limits; treat it as a historical run, not a claim that every future environment has been tested.
+With a server running, `bun run smoke http://127.0.0.1:3000` checks the landing and dashboard pages, health route, Stockfish assets, and voice endpoint behavior without calling a provider. The repository includes a Netlify build configuration. Loups-Garous game state, session tokens, locks, and retry receipts are process-local. [Smoke script](GAME/scripts/smoke.mjs) · [Netlify configuration](GAME/netlify.toml)
 
-The build copies the pinned Stockfish JavaScript/WebAssembly worker into `public/stockfish/`. Generated outputs and installed dependencies are ignored. [`GAME/netlify.toml`](GAME/netlify.toml) contains the Netlify build configuration for the client and Nitro functions.
+## Repository and credits
 
-## Extending the library
+| Path | Purpose |
+| --- | --- |
+| [`GAME/`](GAME/) | Integrated game library and Nitro server. Start here for development or deployment. |
+| [`prototype/chess-companion/`](prototype/chess-companion/) | Earlier implementation with its own setup, accessibility test plan, and upstream notices. |
 
-There are two existing implementation routes, and a new game should choose one explicitly:
-
-1. **Browser-managed game:** put pure rules and state transitions under `src/games/<game>/`, add a page and voice tools, persist a versioned save if needed, and register navigation in the shell and game catalog. Ludo, The Intercept, and Tic-Tac-Toe are concrete examples.
-2. **Server-managed game:** implement the `GameModule` contract and register it in `server/game/registry.ts`; expose a player-safe view and validate every action on the server. Loups-Garous is the current example. Its default repository, locks, sessions, and retry receipts are in memory, so a durable multi-instance deployment would require shared storage for all four.
-
-In both cases, define spoken state summaries and turn/event announcements alongside the rules. Voice commands should resolve to the same validated actions as typed or visual input. Do not rely on a generated description to decide whether a move is legal, whether a hidden fact may be revealed, or whether a game is won.
-
-## Provenance and scope
-
-Open-source source material and licenses are listed in [`GAME/THIRD_PARTY_NOTICES.md`](GAME/THIRD_PARTY_NOTICES.md). The Intercept uses an authored Ink story; Ludo's computer policy is a local implementation, with source research noted there. This is a playable prototype and an architecture for further games. The current server game store is process-local, and live voice quality depends on the browser and provider environment.
+The prototype credits Chess by Sparsh. The game library also uses Stockfish, the InkJS runtime, and inkle's authored story, with additional adaptation credits in the notices. [Prototype attribution](prototype/chess-companion/UPSTREAM.md) · [Game library notices](GAME/THIRD_PARTY_NOTICES.md) · [Stockfish license](GAME/public/stockfish/Copying.txt)
